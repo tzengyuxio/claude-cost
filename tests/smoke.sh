@@ -950,7 +950,7 @@ else
 fi
 
 # --- Test 22: gemini provider ---
-echo "[22/22] Testing gemini provider (dedup, thoughts, both session formats)..."
+echo "[22/22] Testing gemini provider (dedup, thoughts, all session formats)..."
 GEMINI_TEST="$TEST_DIR/gemini"
 mkdir -p "$GEMINI_TEST/config/claude-cost" "$GEMINI_TEST/home/.local/share/claude-cost/logs"
 cat > "$GEMINI_TEST/config/claude-cost/config" <<'EOF'
@@ -977,6 +977,15 @@ cat > "$GEMINI_TMP/named-dir/chats/parent-session/sub.jsonl" <<'EOF'
 {"$set":{"lastUpdated":"2026-01-16T10:00:01.000Z"}}
 {"id":"m4","timest
 EOF
+# Antigravity CLI: input excludes cache, output includes thinking, effort suffix.
+AGY_LOGS="$GEMINI_TEST/home/.gemini/antigravity-cli/brain/conv-1/.system_generated/logs"
+mkdir -p "$AGY_LOGS"
+cat > "$AGY_LOGS/transcript_full.jsonl" <<'EOF'
+{"step_index":0,"source":"USER","type":"USER_INPUT","created_at":"2026-01-17T08:00:00Z","content":"hi"}
+{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-01-17T08:00:01Z","model":"gemini-next-high","input_tokens":300,"output_tokens":70,"cache_read_tokens":200}
+{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-01-17T08:00:02Z","model":"gemini-next-low","input_tokens":10,"output_tokens":5,"cache_read_tokens":0}
+EOF
+cp "$AGY_LOGS/transcript_full.jsonl" "$AGY_LOGS/transcript.jsonl"
 gemini_env() { env HOME="$GEMINI_TEST/home" XDG_CONFIG_HOME="$GEMINI_TEST/config" "$@"; }
 GEMINI_DB="$GEMINI_TEST/home/.local/share/claude-cost/usage.db"
 gemini_env bash "$REPO_DIR/bin/claude-cost-collect"
@@ -984,10 +993,11 @@ gemini_env bash "$REPO_DIR/bin/claude-cost-collect"
 GOT=$(sqlite3 "$GEMINI_DB" "SELECT date, provider, model, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, printf('%.6f', cost_usd) FROM daily_usage ORDER BY date, model;")
 WANT="2026-01-15|gemini|gemini-flash|200|25|0|0|0.000225
 2026-01-15|gemini|gemini-pro|607|150|0|400|0.001157
-2026-01-16|gemini|gemini-pro|400|40|0|100|0.000540"
+2026-01-16|gemini|gemini-pro|400|40|0|100|0.000540
+2026-01-17|gemini|gemini-next|310|75|0|200|0.000585"
 GEMINI_WM=$(sqlite3 "$GEMINI_DB" "SELECT value FROM collect_metadata WHERE key='last_collected_date:gemini';")
-if [ "$GOT" = "$WANT" ] && [ "$GEMINI_WM" = "2026-01-16" ]; then
-    echo "  PASS: 3 gemini rows, each message counted once, thoughts in output"
+if [ "$GOT" = "$WANT" ] && [ "$GEMINI_WM" = "2026-01-17" ]; then
+    echo "  PASS: 4 gemini rows (Gemini CLI + Antigravity CLI), each message counted once"
 else
     echo "  FAIL: unexpected gemini rows (watermark '$GEMINI_WM'):"
     echo "$GOT"

@@ -1,6 +1,6 @@
 # claude-cost
 
-Persistent local tracking of [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [Codex CLI](https://github.com/openai/codex) and [Gemini CLI](https://github.com/google-gemini/gemini-cli) token usage and costs.
+Persistent local tracking of [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [Codex CLI](https://github.com/openai/codex), [Gemini CLI](https://github.com/google-gemini/gemini-cli) and Antigravity CLI token usage and costs.
 
 Collects daily usage data from [ccusage](https://github.com/ryoppippi/ccusage) and [@ccusage/codex](https://www.npmjs.com/package/@ccusage/codex) into a local SQLite database, so your cost history survives session JSONL rotation and cleanup.
 
@@ -12,7 +12,7 @@ Collects daily usage data from [ccusage](https://github.com/ryoppippi/ccusage) a
 
 ## Features
 
-- **Multi-provider** — tracks Claude Code, Codex CLI and Gemini CLI usage in one database
+- **Multi-provider** — tracks Claude Code, Codex CLI, Gemini CLI and Antigravity CLI usage in one database
 - **Incremental collection** — only fetches new data since the last run
 - **Automatic backfill** — if your laptop was off for days, it catches up on wake
 - **Idempotent** — safe to run multiple times; same data won't duplicate
@@ -100,16 +100,17 @@ To collect only Claude Code usage (no Codex), set:
 ENABLED_PROVIDERS="claude"
 ```
 
-### Gemini CLI
+### Gemini CLI and Antigravity CLI
 
-Add `gemini` to the providers to collect Gemini CLI usage; the first run backfills every
+Add `gemini` to the providers to collect usage of both Gemini CLI and Antigravity CLI (`agy`); the first run backfills every
 session still on disk:
 
 ```sh
 ENABLED_PROVIDERS="claude codex gemini"
 ```
 
-Sessions are read from `~/.gemini/tmp`. Usage of the Gemini web app, AI Studio or direct
+Sessions are read from `~/.gemini/tmp` and `~/.gemini/antigravity-cli`; the reports show both as
+`gemini`. Usage of the Gemini web app, AI Studio or direct
 API calls is not recorded there and so is not covered. The cost is what the tokens would
 cost at API list prices, even if you use a free tier or a subscription.
 
@@ -212,7 +213,7 @@ claude-cost-report summary
 claude-cost-report csv --output costs.csv
 ```
 
-> **Note:** `by-hour` and `by-weekday-hour` read from the separate `hourly_usage` table, populated for every Claude account — the default `claude` provider and any added via `CLAUDE_EXTRA_ACCOUNTS` (ccusage's `blocks` subcommand). Codex CLI and Gemini CLI usage is collected per day only, so it is not represented in these reports. With more than one account the hours are combined by default, which is usually what you want from a "when am I active" view; `--provider` narrows to one account. `--by-provider` does not apply here — these reports aggregate by hour, not by row.
+> **Note:** `by-hour` and `by-weekday-hour` read from the separate `hourly_usage` table, populated for every Claude account — the default `claude` provider and any added via `CLAUDE_EXTRA_ACCOUNTS` (ccusage's `blocks` subcommand). Codex CLI, Gemini CLI and Antigravity CLI usage is collected per day only, so it is not represented in these reports. With more than one account the hours are combined by default, which is usually what you want from a "when am I active" view; `--provider` narrows to one account. `--by-provider` does not apply here — these reports aggregate by hour, not by row.
 >
 > These two reports display hours in `REPORT_TIMEZONE` (defaults to `TIMEZONE`), re-projecting the stored hours at query time without re-bucketing — so you can keep storage in UTC yet read the heatmap in local time. The other reports (`daily` / `weekly` / `monthly`) are date-bucketed in `TIMEZONE` at collection time and have no hour granularity to shift, so they stay in the storage timezone.
 
