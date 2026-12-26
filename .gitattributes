@@ -1,0 +1,4 @@
+# bash cannot run CRLF scripts, which autocrlf would produce on Windows
+bin/* text eol=lf
+*.sh text eol=lf
+claude-cost.conf.example text eol=lf

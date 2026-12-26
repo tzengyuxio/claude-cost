@@ -15,7 +15,7 @@ if %ERRORLEVEL% neq 0 (
 for /f "delims=" %%i in ('git --exec-path') do set "GIT_EXEC=%%i"
 REM Git exec path is like C:\Program Files\Git\mingw64\libexec\git-core
 REM Bash is at C:\Program Files\Git\bin\bash.exe
-for %%i in ("%GIT_EXEC%\..\..\bin\bash.exe") do set "BASH_EXE=%%~fi"
+for %%i in ("%GIT_EXEC%\..\..\..\bin\bash.exe") do set "BASH_EXE=%%~fi"
 if not exist "%BASH_EXE%" (
     echo ERROR: Could not find bash.exe at %BASH_EXE%
     exit /b 1
@@ -33,6 +33,7 @@ set "CONF_DIR=%APPDATA%\claude-cost"
 REM --- Copy files ---
 mkdir "%BIN_DIR%" 2>nul
 mkdir "%LIB_DIR%" 2>nul
+mkdir "%LIB_DIR%\fetchers" 2>nul
 mkdir "%DATA_DIR%" 2>nul
 mkdir "%LOG_DIR%" 2>nul
 mkdir "%CONF_DIR%" 2>nul
@@ -40,6 +41,7 @@ mkdir "%CONF_DIR%" 2>nul
 copy /y "bin\claude-cost-collect" "%BIN_DIR%\" >nul
 copy /y "bin\claude-cost-report" "%BIN_DIR%\" >nul
 copy /y "lib\claude-cost-common.sh" "%LIB_DIR%\" >nul
+copy /y "lib\fetchers\*.sh" "%LIB_DIR%\fetchers\" >nul
 echo   Copied scripts to %INSTALL_DIR%
 
 REM --- Config (never overwrite) ---
@@ -47,7 +49,7 @@ if not exist "%CONF_DIR%\config" (
     copy /y "claude-cost.conf.example" "%CONF_DIR%\config" >nul
     echo   Created config: %CONF_DIR%\config
 ) else (
-    echo   Config exists: %CONF_DIR%\config (not overwritten)
+    echo   Config exists: %CONF_DIR%\config (not overwritten^)
 )
 
 REM --- Read schedule from config (defaults: 02:00) ---
@@ -64,8 +66,13 @@ REM --- Remove quotes if present ---
 set "SCHEDULE_HOUR=%SCHEDULE_HOUR:"=%"
 set "SCHEDULE_MINUTE=%SCHEDULE_MINUTE:"=%"
 
-REM --- Pad minute to 2 digits ---
-if %SCHEDULE_MINUTE% lss 10 set "SCHEDULE_MINUTE=0%SCHEDULE_MINUTE%"
+REM --- Drop inline comments and trailing spaces ---
+for /f "tokens=1 delims=# " %%h in ("%SCHEDULE_HOUR%") do set "SCHEDULE_HOUR=%%h"
+for /f "tokens=1 delims=# " %%m in ("%SCHEDULE_MINUTE%") do set "SCHEDULE_MINUTE=%%m"
+
+REM --- Pad single digits (schtasks wants HH:mm and rejects invalid values itself) ---
+if "%SCHEDULE_HOUR:~1%"=="" set "SCHEDULE_HOUR=0%SCHEDULE_HOUR%"
+if "%SCHEDULE_MINUTE:~1%"=="" set "SCHEDULE_MINUTE=0%SCHEDULE_MINUTE%"
 
 REM --- Schedule via Task Scheduler ---
 set "TASK_NAME=claude-cost-collect"
