@@ -19,6 +19,8 @@ _FETCHERS_DIR="$SCRIPT_DIR/../lib/claude-cost/fetchers"
 # shellcheck source=/dev/null
 . "$_FETCHERS_DIR/codex.sh"
 # shellcheck source=/dev/null
+. "$_FETCHERS_DIR/gemini.sh"
+# shellcheck source=/dev/null
 . "$_FETCHERS_DIR/litellm.sh"
 # shellcheck source=/dev/null
 . "$_FETCHERS_DIR/openwebui.sh"

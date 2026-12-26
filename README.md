@@ -1,6 +1,6 @@
 # claude-cost
 
-Persistent local tracking of [Claude Code](https://docs.anthropic.com/en/docs/claude-code) and [Codex CLI](https://github.com/openai/codex) token usage and costs.
+Persistent local tracking of [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [Codex CLI](https://github.com/openai/codex) and [Gemini CLI](https://github.com/google-gemini/gemini-cli) token usage and costs.
 
 Collects daily usage data from [ccusage](https://github.com/ryoppippi/ccusage) and [@ccusage/codex](https://www.npmjs.com/package/@ccusage/codex) into a local SQLite database, so your cost history survives session JSONL rotation and cleanup.
 
@@ -12,7 +12,7 @@ Collects daily usage data from [ccusage](https://github.com/ryoppippi/ccusage) a
 
 ## Features
 
-- **Multi-provider** — tracks Claude Code and Codex CLI usage in one database
+- **Multi-provider** — tracks Claude Code, Codex CLI and Gemini CLI usage in one database
 - **Incremental collection** — only fetches new data since the last run
 - **Automatic backfill** — if your laptop was off for days, it catches up on wake
 - **Idempotent** — safe to run multiple times; same data won't duplicate
@@ -80,6 +80,7 @@ TIMEZONE="UTC"                   # Timezone for date grouping in storage (defaul
 REPORT_TIMEZONE="Asia/Taipei"    # Display zone for by-hour / by-weekday-hour (default: $TIMEZONE)
 CCUSAGE_VERSION="18.0.10"        # Pinned ccusage (Claude) version
 CCUSAGE_CODEX_VERSION="18.0.10"  # Pinned @ccusage/codex version
+CCUSAGE_GEMINI_VERSION="20.1.4"  # Pinned ccusage version for Gemini CLI (needs 20.x)
 ENABLED_PROVIDERS="claude codex" # Space-separated list of active providers
 CODEX_OFFLINE=0                  # 1 = --offline: bundled prices, newer models cost $0 (default: 0)
 SCHEDULE_HOUR=2                  # Collection start hour (default: 2)
@@ -98,6 +99,19 @@ To collect only Claude Code usage (no Codex), set:
 ```sh
 ENABLED_PROVIDERS="claude"
 ```
+
+### Gemini CLI
+
+Add `gemini` to the providers to collect Gemini CLI usage; the first run backfills every
+session still on disk:
+
+```sh
+ENABLED_PROVIDERS="claude codex gemini"
+```
+
+Sessions are read from `~/.gemini/tmp`. Usage of the Gemini web app, AI Studio or direct
+API calls is not recorded there and so is not covered. The cost is what the tokens would
+cost at API list prices, even if you use a free tier or a subscription.
 
 ### Multiple Claude subscriptions
 
@@ -153,7 +167,7 @@ CLOUD_RATE_DEFAULT="0.07:0.67"
 
 Rates are applied when the report runs, never stored, so revising one re-values the
 whole history at once. `cost_usd` keeps meaning real money, and rows from providers
-that genuinely are cloud services (`claude`, `codex`) use their actual cost as their
+that genuinely are cloud services (`claude`, `codex`, `gemini`) use their actual cost as their
 equivalent, and stay unmarked — so the two remain comparable in a mixed database and
 an unmarked figure always means real money. Leave `CLOUD_RATES` unset and nothing
 about the reports changes.
@@ -198,7 +212,7 @@ claude-cost-report summary
 claude-cost-report csv --output costs.csv
 ```
 
-> **Note:** `by-hour` and `by-weekday-hour` read from the separate `hourly_usage` table, populated for every Claude account — the default `claude` provider and any added via `CLAUDE_EXTRA_ACCOUNTS` (ccusage's `blocks` subcommand). Codex CLI exposes no hourly granularity, so it is not represented in these reports. With more than one account the hours are combined by default, which is usually what you want from a "when am I active" view; `--provider` narrows to one account. `--by-provider` does not apply here — these reports aggregate by hour, not by row.
+> **Note:** `by-hour` and `by-weekday-hour` read from the separate `hourly_usage` table, populated for every Claude account — the default `claude` provider and any added via `CLAUDE_EXTRA_ACCOUNTS` (ccusage's `blocks` subcommand). Codex CLI and Gemini CLI usage is collected per day only, so it is not represented in these reports. With more than one account the hours are combined by default, which is usually what you want from a "when am I active" view; `--provider` narrows to one account. `--by-provider` does not apply here — these reports aggregate by hour, not by row.
 >
 > These two reports display hours in `REPORT_TIMEZONE` (defaults to `TIMEZONE`), re-projecting the stored hours at query time without re-bucketing — so you can keep storage in UTC yet read the heatmap in local time. The other reports (`daily` / `weekly` / `monthly`) are date-bucketed in `TIMEZONE` at collection time and have no hour granularity to shift, so they stay in the storage timezone.
 
@@ -234,6 +248,7 @@ launchd / systemd timer (every SCHEDULE_INTERVAL_HOURS, e.g. 02/08/14/20)
     → for each provider in ENABLED_PROVIDERS:
         claude: npx ccusage@VERSION daily --json --timezone $TIMEZONE
         codex:  npx -y @ccusage/codex@VERSION daily --json [--offline]
+        gemini: npx -y ccusage@VERSION gemini daily --json (on deduplicated sessions)
         litellm:   docker exec $LITELLM_DB_CONTAINER psql … LiteLLM_SpendLogs
         openwebui: sqlite3 -readonly $OPENWEBUI_DB … chat_message
     → filters dates between per-provider watermark and yesterday

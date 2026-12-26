@@ -35,6 +35,7 @@ install: ## Install claude-cost scripts and schedule
 	install -m 644 lib/claude-cost-common.sh $(LIBDIR)/
 	install -m 644 lib/fetchers/claude.sh $(LIBDIR)/fetchers/
 	install -m 644 lib/fetchers/codex.sh $(LIBDIR)/fetchers/
+	install -m 644 lib/fetchers/gemini.sh $(LIBDIR)/fetchers/
 	install -m 644 lib/fetchers/litellm.sh $(LIBDIR)/fetchers/
 	install -m 644 lib/fetchers/openwebui.sh $(LIBDIR)/fetchers/
 	@# Config (never overwrite existing)

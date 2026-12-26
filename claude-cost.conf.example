@@ -11,7 +11,7 @@ TIMEZONE="UTC"
 CCUSAGE_VERSION="18.0.10"
 
 # Enabled providers (space-separated).
-# Supported: claude, codex (this machine's CLI usage),
+# Supported: claude, codex, gemini (this machine's CLI usage),
 #            litellm, openwebui (a self-hosted inference box's usage)
 # Default: claude
 ENABLED_PROVIDERS="claude"
@@ -27,6 +27,10 @@ ENABLED_PROVIDERS="claude"
 # Pinned @ccusage/codex version (npm package)
 # Default: 18.0.10
 CCUSAGE_CODEX_VERSION="18.0.10"
+
+# Pinned ccusage version for Gemini CLI (npm package; needs 20.x)
+# Default: 20.1.4
+CCUSAGE_GEMINI_VERSION="20.1.4"
 
 # Use cached pricing data for Codex (1=offline, 0=fetch from LiteLLM)
 # Offline uses the price table bundled with the pinned version, which prices

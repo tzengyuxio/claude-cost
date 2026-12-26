@@ -31,6 +31,23 @@ cat > "$MOCK_BIN/npx" <<'MOCK'
 #!/bin/bash
 # Mock npx: dispatch to claude (daily/blocks) or codex mock based on arguments
 
+# Gemini mock: price whatever session files GEMINI_DATA_DIR holds at $1/M, with
+# real ccusage's quirks (no dedup across files, thoughts missing from output), so
+# the assertions only hold if the fetcher normalised the sessions first.
+if [[ " $* " == *" gemini "* ]]; then
+    cat "$GEMINI_DATA_DIR"/tmp/*/chats/*.json | jq -s '
+        {daily: [[.[].messages[] | select(.tokens)] | group_by(.timestamp[0:10])[]
+          | {date: .[0].timestamp[0:10],
+             modelBreakdowns: [group_by(.model)[]
+               | {modelName: .[0].model,
+                  inputTokens: (map(.tokens.input - .tokens.cached) | add),
+                  outputTokens: (map(.tokens.output) | add),
+                  cacheCreationTokens: 0,
+                  cacheReadTokens: (map(.tokens.cached) | add),
+                  cost: ((map(.tokens.total) | add) / 1000000)}]}]}'
+    exit 0
+fi
+
 # Fail exactly once while this flag file exists, the way real ccusage aborts with
 # ENOENT when a session JSONL vanishes between listing and reading it.
 if [[ -n "${MOCK_FAIL_ONCE:-}" && -e "$MOCK_FAIL_ONCE" ]]; then
@@ -322,7 +339,7 @@ DB="$HOME/.local/share/claude-cost/usage.db"
 
 # --- Test 1: First collection ---
 echo ""
-echo "[1/21] Testing first collection (claude + codex)..."
+echo "[1/22] Testing first collection (claude + codex)..."
 bash "$REPO_DIR/bin/claude-cost-collect"
 ROWS=$(sqlite3 "$DB" "SELECT COUNT(*) FROM daily_usage;")
 # claude: 3 rows (jan15×1 model + jan16×2 models); codex: 3 rows (jan15×1 + jan16×2) = 6 total
@@ -334,7 +351,7 @@ else
 fi
 
 # --- Test 2: Idempotent re-run ---
-echo "[2/21] Testing idempotent re-run..."
+echo "[2/22] Testing idempotent re-run..."
 bash "$REPO_DIR/bin/claude-cost-collect"
 ROWS2=$(sqlite3 "$DB" "SELECT COUNT(*) FROM daily_usage;")
 if [ "$ROWS2" -eq 6 ]; then
@@ -345,7 +362,7 @@ else
 fi
 
 # --- Test 3: Report summary ---
-echo "[3/21] Testing report summary (claude total \$4.25)..."
+echo "[3/22] Testing report summary (claude total \$4.25)..."
 OUTPUT=$(bash "$REPO_DIR/bin/claude-cost-report" summary 2>&1)
 # Claude cost: 1.50 + 2.00 + 0.75 = 4.25; Codex cost: 0.50 + 1.20 = 1.70; Grand total: 5.95
 if echo "$OUTPUT" | grep -q '\$5.95'; then
@@ -357,7 +374,7 @@ else
 fi
 
 # --- Test 4: Weekly report ---
-echo "[4/21] Testing weekly report..."
+echo "[4/22] Testing weekly report..."
 WEEKLY_OUTPUT=$(bash "$REPO_DIR/bin/claude-cost-report" weekly --last 520 2>&1)
 if echo "$WEEKLY_OUTPUT" | grep -q '2026-W03'; then
     echo "  PASS: ISO week 2026-W03 found in weekly report"
@@ -368,7 +385,7 @@ else
 fi
 
 # --- Test 5: CSV export ---
-echo "[5/21] Testing CSV export..."
+echo "[5/22] Testing CSV export..."
 CSV_FILE="$TEST_DIR/export.csv"
 bash "$REPO_DIR/bin/claude-cost-report" csv --output "$CSV_FILE"
 CSV_LINES=$(wc -l < "$CSV_FILE" | tr -d ' ')
@@ -381,7 +398,7 @@ else
 fi
 
 # --- Test 6: Codex rows exist ---
-echo "[6/21] Testing codex rows in DB..."
+echo "[6/22] Testing codex rows in DB..."
 CODEX_ROWS=$(sqlite3 "$DB" "SELECT COUNT(*) FROM daily_usage WHERE provider='codex';")
 if [ "$CODEX_ROWS" -eq 3 ]; then
     echo "  PASS: 3 codex rows (jan15×1 + jan16×2)"
@@ -391,7 +408,7 @@ else
 fi
 
 # --- Test 7: Codex cost allocation for Jan 16 ---
-echo "[7/21] Testing codex cost allocation for Jan 16..."
+echo "[7/22] Testing codex cost allocation for Jan 16..."
 CODEX_JAN16=$(sqlite3 "$DB" "SELECT SUM(cost_usd) FROM daily_usage WHERE provider='codex' AND date='2026-01-16';")
 # Expected: gpt-test-model (840/1200 * 1.20 = 0.84) + gpt-other-model (360/1200 * 1.20 = 0.36) = 1.20
 OK=$(awk -v val="$CODEX_JAN16" 'BEGIN { diff = val - 1.20; if (diff < 0) diff = -diff; print (diff <= 0.01) ? "yes" : "no" }')
@@ -403,7 +420,7 @@ else
 fi
 
 # --- Test 8: Summary contains Cost by Provider ---
-echo "[8/21] Testing summary contains 'Cost by Provider'..."
+echo "[8/22] Testing summary contains 'Cost by Provider'..."
 SUMMARY=$(bash "$REPO_DIR/bin/claude-cost-report" summary 2>&1)
 if echo "$SUMMARY" | grep -q 'Cost by Provider'; then
     echo "  PASS: 'Cost by Provider' section found in summary"
@@ -414,7 +431,7 @@ else
 fi
 
 # --- Test 9: Hourly rows inserted ---
-echo "[9/21] Testing hourly_usage rows (gap block filtered out)..."
+echo "[9/22] Testing hourly_usage rows (gap block filtered out)..."
 HOURLY_ROWS=$(sqlite3 "$DB" "SELECT COUNT(*) FROM hourly_usage WHERE provider='claude';")
 # Mock has 4 blocks; one is isGap=true → 3 real rows: jan15 09, jan15 14, jan16 10
 if [ "$HOURLY_ROWS" -eq 3 ]; then
@@ -426,7 +443,7 @@ else
 fi
 
 # --- Test 10: Hourly watermark set ---
-echo "[10/21] Testing hourly watermark set to 2026-01-16..."
+echo "[10/22] Testing hourly watermark set to 2026-01-16..."
 HOURLY_WM=$(sqlite3 "$DB" "SELECT value FROM collect_metadata WHERE key='last_collected_hour:claude';")
 if [ "$HOURLY_WM" = "2026-01-16" ]; then
     echo "  PASS: hourly watermark = $HOURLY_WM"
@@ -436,7 +453,7 @@ else
 fi
 
 # --- Test 11: by-hour report contains expected hour buckets ---
-echo "[11/21] Testing by-hour report shows hours 09 / 10 / 14..."
+echo "[11/22] Testing by-hour report shows hours 09 / 10 / 14..."
 BY_HOUR=$(bash "$REPO_DIR/bin/claude-cost-report" by-hour --last 9999 2>&1)
 if echo "$BY_HOUR" | grep -q '09:00' \
    && echo "$BY_HOUR" | grep -q '10:00' \
@@ -465,7 +482,7 @@ else
 fi
 
 # --- Test 12: by-weekday-hour heatmap renders 7 weekday rows ---
-echo "[12/21] Testing by-weekday-hour heatmap has 7 weekday rows..."
+echo "[12/22] Testing by-weekday-hour heatmap has 7 weekday rows..."
 HEATMAP=$(bash "$REPO_DIR/bin/claude-cost-report" by-weekday-hour --last 9999 2>&1)
 WD_COUNT=$(echo "$HEATMAP" | grep -cE '^(Sun|Mon|Tue|Wed|Thu|Fri|Sat) \| ')
 if [ "$WD_COUNT" -eq 7 ] && echo "$HEATMAP" | grep -q 'Legend'; then
@@ -490,7 +507,7 @@ else
 fi
 
 # --- Test 13: Migration from old schema ---
-echo "[13/21] Testing schema migration from old (no provider column) schema..."
+echo "[13/22] Testing schema migration from old (no provider column) schema..."
 
 # Set up a separate isolated environment for migration test
 MIGRATE_DIR="$TEST_DIR/migrate"
@@ -561,7 +578,7 @@ else
 fi
 
 # --- Test 14: Codex reasoning tokens are not double-counted ---
-echo "[14/21] Testing codex reasoning tokens are not double-counted..."
+echo "[14/22] Testing codex reasoning tokens are not double-counted..."
 # reasoningOutputTokens is a subset of outputTokens (totalTokens == inputTokens + outputTokens),
 # so it must not be added on top. Jan 15 gpt-test-model: output=100, reasoning=20 -> expect 100.
 CODEX_OUT=$(sqlite3 "$DB" "SELECT output_tokens FROM daily_usage WHERE provider='codex' AND date='2026-01-15' AND model='gpt-test-model';")
@@ -573,7 +590,7 @@ else
 fi
 
 # --- Test 15: Oversized rollout files are warned about ---
-echo "[15/21] Testing oversized rollout warning..."
+echo "[15/22] Testing oversized rollout warning..."
 # @ccusage/codex silently skips rollout files it cannot read, returning exit 0
 # with that session's usage missing entirely. Warn so the gap is visible.
 mkdir -p "$HOME/.codex/sessions/2026/01/15"
@@ -605,7 +622,7 @@ else
 fi
 
 # --- Tests 16-17: litellm + openwebui providers (isolated environment) ---
-echo "[16/21] Testing litellm + openwebui collection..."
+echo "[16/22] Testing litellm + openwebui collection..."
 
 HIKARI_DIR="$TEST_DIR/hikari"
 export HOME="$HIKARI_DIR/home"
@@ -676,7 +693,7 @@ else
 fi
 
 # --- Test 17: idempotent re-run, watermarks advanced, report survives $0 cost ---
-echo "[17/21] Testing hikari providers re-run + watermarks + zero-cost report..."
+echo "[17/22] Testing hikari providers re-run + watermarks + zero-cost report..."
 bash "$REPO_DIR/bin/claude-cost-collect"
 HIKARI_ROWS=$(sqlite3 "$HIKARI_DB" "SELECT COUNT(*) FROM daily_usage;")
 LITELLM_WM=$(sqlite3 "$HIKARI_DB" "SELECT value FROM collect_metadata WHERE key='last_collected_date:litellm';")
@@ -708,7 +725,7 @@ else
 fi
 
 # --- Test 18: cloud-equivalent cost is reported without touching cost_usd ---
-echo "[18/21] Testing cloud-equivalent cost reporting..."
+echo "[18/22] Testing cloud-equivalent cost reporting..."
 
 # Rates are $/M tokens. litellm 2026-01-16 claude-sonnet-5: 300 in / 400 out.
 #   claude-* → 1.00/5.00  =>  300*1.00/1e6 + 400*5.00/1e6 = 0.0023
@@ -788,7 +805,7 @@ fi
 # Two subscriptions on one machine keep their sessions in separate config dirs
 # (the second tree exports CLAUDE_CONFIG_DIR). Each becomes its own provider so
 # the reports can split or combine them.
-echo "[19/21] Testing a second Claude account as its own provider..."
+echo "[19/22] Testing a second Claude account as its own provider..."
 
 ALT_DIR="$TEST_DIR/multi"
 export HOME="$ALT_DIR/home"
@@ -859,7 +876,7 @@ fi
 # --- Test 20: a transient ccusage failure is retried once ---
 # ccusage aborts the whole run when a session file is deleted mid-scan; one
 # retry recovers instead of skipping the provider until the next schedule.
-echo "[20/21] Testing a transient ccusage failure is retried..."
+echo "[20/22] Testing a transient ccusage failure is retried..."
 
 RETRY_DIR="$TEST_DIR/retry"
 export HOME="$RETRY_DIR/home"
@@ -891,7 +908,7 @@ fi
 # --- Test 21: tokens priced at $0 are refused, not stored ---
 # A failed price download makes ccusage price newer models at $0 with exit 0.
 # The fetch must fail instead, so the watermark stays and a later run re-prices.
-echo "[21/21] Testing tokens priced at \$0 are refused..."
+echo "[21/22] Testing tokens priced at \$0 are refused..."
 
 ZERO_DIR="$TEST_DIR/zero"
 export HOME="$ZERO_DIR/home"
@@ -932,5 +949,51 @@ else
     exit 1
 fi
 
+# --- Test 22: gemini provider ---
+echo "[22/22] Testing gemini provider (dedup, thoughts, both session formats)..."
+GEMINI_TEST="$TEST_DIR/gemini"
+mkdir -p "$GEMINI_TEST/config/claude-cost" "$GEMINI_TEST/home/.local/share/claude-cost/logs"
+cat > "$GEMINI_TEST/config/claude-cost/config" <<'EOF'
+TIMEZONE="UTC"
+ENABLED_PROVIDERS="gemini"
+EOF
+GEMINI_TMP="$GEMINI_TEST/home/.gemini/tmp"
+mkdir -p "$GEMINI_TMP/hash-dir/chats" "$GEMINI_TMP/named-dir/chats/parent-session"
+# Old format (one JSON document), present under two project dirs: counted once.
+cat > "$GEMINI_TMP/hash-dir/chats/session-a.json" <<'EOF'
+{"sessionId":"a","messages":[
+  {"id":"u1","timestamp":"2026-01-15T09:00:00.000Z","type":"user","content":"hi"},
+  {"id":"m1","timestamp":"2026-01-15T09:00:01.000Z","type":"gemini","model":"gemini-pro","tokens":{"input":1000,"output":100,"cached":400,"thoughts":50,"tool":7,"total":1157}},
+  {"id":"m2","timestamp":"2026-01-15T09:00:02.000Z","type":"gemini","model":"gemini-flash","tokens":{"input":200,"output":20,"cached":0,"thoughts":5,"tool":0,"total":225}}]}
+EOF
+cp "$GEMINI_TMP/hash-dir/chats/session-a.json" "$GEMINI_TMP/named-dir/chats/"
+# New format (JSONL), a subagent file: a message is re-appended under the same id
+# as it is updated, and the last line may still be half-written.
+cat > "$GEMINI_TMP/named-dir/chats/parent-session/sub.jsonl" <<'EOF'
+{"sessionId":"b","projectHash":"x","kind":"subagent"}
+{"id":"m3","timestamp":"2026-01-16T10:00:00.000Z","type":"gemini","model":"gemini-pro"}
+{"id":"m3","timestamp":"2026-01-16T10:00:00.000Z","type":"gemini","model":"gemini-pro","tokens":{"input":500,"output":30,"cached":100,"thoughts":10,"tool":0,"total":540}}
+{"id":"m3","timestamp":"2026-01-16T10:00:00.000Z","type":"gemini","model":"gemini-pro","tokens":{"input":500,"output":30,"cached":100,"thoughts":10,"tool":0,"total":540},"toolCalls":[]}
+{"$set":{"lastUpdated":"2026-01-16T10:00:01.000Z"}}
+{"id":"m4","timest
+EOF
+gemini_env() { env HOME="$GEMINI_TEST/home" XDG_CONFIG_HOME="$GEMINI_TEST/config" "$@"; }
+GEMINI_DB="$GEMINI_TEST/home/.local/share/claude-cost/usage.db"
+gemini_env bash "$REPO_DIR/bin/claude-cost-collect"
+gemini_env bash "$REPO_DIR/bin/claude-cost-collect"
+GOT=$(sqlite3 "$GEMINI_DB" "SELECT date, provider, model, input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, printf('%.6f', cost_usd) FROM daily_usage ORDER BY date, model;")
+WANT="2026-01-15|gemini|gemini-flash|200|25|0|0|0.000225
+2026-01-15|gemini|gemini-pro|607|150|0|400|0.001157
+2026-01-16|gemini|gemini-pro|400|40|0|100|0.000540"
+GEMINI_WM=$(sqlite3 "$GEMINI_DB" "SELECT value FROM collect_metadata WHERE key='last_collected_date:gemini';")
+if [ "$GOT" = "$WANT" ] && [ "$GEMINI_WM" = "2026-01-16" ]; then
+    echo "  PASS: 3 gemini rows, each message counted once, thoughts in output"
+else
+    echo "  FAIL: unexpected gemini rows (watermark '$GEMINI_WM'):"
+    echo "$GOT"
+    cat "$GEMINI_TEST/home/.local/share/claude-cost/logs/collect.log"
+    exit 1
+fi
+
 echo ""
-echo "=== All 21 tests passed ==="
+echo "=== All 22 tests passed ==="

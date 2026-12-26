@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What is this
 
-Local CLI tool for tracking Claude Code and Codex CLI token usage and costs via SQLite. Collects daily data from [ccusage](https://github.com/ryoppippi/ccusage) (Claude provider) and [@ccusage/codex](https://www.npmjs.com/package/@ccusage/codex) (Codex provider), with pinned versions in config, and stores everything in `~/.local/share/claude-cost/usage.db`.
+Local CLI tool for tracking Claude Code, Codex CLI and Gemini CLI token usage and costs via SQLite. Collects daily data from [ccusage](https://github.com/ryoppippi/ccusage) (Claude provider) and [@ccusage/codex](https://www.npmjs.com/package/@ccusage/codex) (Codex provider), plus a newer ccusage for Gemini CLI, with pinned versions in config, and stores everything in `~/.local/share/claude-cost/usage.db`.
 
 ## Development
 
@@ -24,7 +24,7 @@ Two entry points, one shared library, and a fetcher layer:
 - `lib/claude-cost-common.sh` — Config loading, path definitions (`DB`, `LOG`, `LOCK_DIR`), `yesterday()` portable date helper (computes "yesterday" under `TZ=$TIMEZONE`, so the watermark only advances past days fully elapsed in the bucketing zone — otherwise an early-morning run in a zone ahead of `TIMEZONE` drops the in-progress day's later hours), and `report_tz_shift_minutes()` (offset between `TIMEZONE` and `REPORT_TIMEZONE` for the hour-of-day reports). Defaults: `ENABLED_PROVIDERS="claude"`, `CODEX_OFFLINE=0`, `REPORT_TIMEZONE=$TIMEZONE`.
 - `lib/fetchers/claude.sh` — parameterised over (provider name, `CLAUDE_CONFIG_DIR`) so one machine's several Claude subscriptions each become their own provider; `CLAUDE_EXTRA_ACCOUNTS="<provider>:<config-dir> ..."` generates `fetch_<provider>` / `fetch_<provider>_hourly` for the extra accounts (the override is exported inside a subshell so it never leaks into the next provider). Both fetches run through `_retry_once`, which retries the whole fetch once when it fails, and `_check_priced`, which fails a fetch whose rows carry tokens but cost $0. The retry covers two transient failures: ccusage lists the session JSONL before reading them, so a session deleted mid-scan aborts the run with `ENOENT`; and when ccusage's run-time price download fails it falls back to the table bundled with the pinned version, which lacks newer models, and prices them at $0 with exit 0 (see "Codex pricing: online vs offline" — the same fallback). A $0 row would be written once and never revisited, so after the retry the provider is skipped and its watermark stays put. The flip side: a Claude model that ccusage's price table does not know yet stalls collection, with an `ERROR … priced tokens at $0` line in the log each run, until the table catches up. `fetch_claude()`: calls `npx ccusage@VERSION daily --json`, parses `modelBreakdowns[]`, outputs TSV rows. `fetch_claude_hourly()`: calls `npx ccusage@VERSION blocks --json -n 1` (online, no `--offline`, so ccusage looks up pricing and fills `costUSD` per block — matching daily; `--offline` would leave most hours at $0), converts UTC `startTime` to local date+hour via jq `strflocaltime` (with `TZ=$TIMEZONE`), filters `isGap`/`isActive` blocks, outputs TSV rows (no model column — `blocks` doesn't break tokens down per-model).
 - `lib/fetchers/codex.sh` — `fetch_codex()`: calls `npx -y @ccusage/codex@VERSION daily --json [--offline]`, parses `models{}` object, converts "Jan 15, 2026" dates to ISO format, distributes `costUSD` proportionally by token ratio. No hourly equivalent — `@ccusage/codex` has no `blocks` subcommand. Also runs `warn_oversized_rollouts()` first, which warns (to stderr, so it lands in the collect log) about any rollout `.jsonl` larger than `CODEX_ROLLOUT_WARN_BYTES` — see "Oversized rollout files" below.
-
+- `lib/fetchers/gemini.sh` — `fetch_gemini()`: reads the Gemini CLI sessions under `${GEMINI_DATA_DIR:-~/.gemini}/tmp`, normalises them into a temporary data dir, and has `ccusage@CCUSAGE_GEMINI_VERSION gemini daily --json` price that. See "Gemini sessions are normalised first" below. Uses `_retry_once` / `_check_priced` from `claude.sh`. No hourly equivalent.
 - `lib/fetchers/litellm.sh` — `fetch_litellm()`: queries `LiteLLM_SpendLogs` in the `litellm-db` PostgreSQL container via `docker exec … psql -t -A -F$'\t'` (the host has no `psql`). Groups by date-in-`TIMEZONE` and `COALESCE(NULLIF(model_group,''), model)`; `WHERE total_tokens > 0` drops rate-limited/failed requests, which are numerous and carry an empty `model`. `cache_*` and `cost` are always `0`, and `spend` is deliberately not read — see "Self-hosted inference providers" below. No hourly equivalent.
 - `lib/fetchers/openwebui.sh` — `fetch_openwebui()`: queries `chat_message` in Open WebUI's SQLite DB with `sqlite3 -readonly` (the app writes to it concurrently). Buckets `created_at` (unix epoch) using the `tz_offset_minutes` shift for `TIMEZONE` rather than SQLite's `'localtime'`, so dates line up with the litellm fetcher even when the host's system zone differs. Strips the `:latest` tag from `model_id`. No hourly equivalent.
 
@@ -74,7 +74,8 @@ Key variables:
 | `REPORT_TIMEZONE` | `$TIMEZONE` | Display timezone for `by-hour` / `by-weekday-hour` only (re-projected at query time, no re-bucketing) |
 | `CCUSAGE_VERSION` | `18.0.10` | Pinned ccusage (Claude) npm version |
 | `CCUSAGE_CODEX_VERSION` | `18.0.10` | Pinned @ccusage/codex npm version |
-| `ENABLED_PROVIDERS` | `claude` | Space-separated list of active providers (`claude`, `codex`, `litellm`, `openwebui`, plus any from `CLAUDE_EXTRA_ACCOUNTS`) |
+| `CCUSAGE_GEMINI_VERSION` | `20.1.4` | Pinned ccusage version for the gemini fetcher (18.x has no `gemini` command) |
+| `ENABLED_PROVIDERS` | `claude` | Space-separated list of active providers (`claude`, `codex`, `gemini`, `litellm`, `openwebui`, plus any from `CLAUDE_EXTRA_ACCOUNTS`) |
 | `CLAUDE_EXTRA_ACCOUNTS` | *(unset)* | Additional Claude subscriptions, `<provider>:<config-dir>`, space-separated. Each becomes its own provider reading that `CLAUDE_CONFIG_DIR` |
 | `LITELLM_DB_CONTAINER` | `litellm-db` | Container holding LiteLLM's PostgreSQL |
 | `LITELLM_DB_USER` | `litellm` | PostgreSQL user for the litellm fetcher |
@@ -141,6 +142,8 @@ Test 20: a transient ccusage failure (mock `npx` fails once while `MOCK_FAIL_ONC
 
 Test 21: rows priced at $0 (mock `npx` with `MOCK_ZERO_COST` prices every Claude token at $0 and exits 0) are refused for both daily and hourly — nothing stored, no watermark — and the next run with prices collects them
 
+Test 22: gemini — a session present under two project dirs counts once, a JSONL message re-appended under the same id counts once, a half-written last line is skipped, thinking lands in output and tool-use prompts in input; the mock `npx` prices whatever is in `GEMINI_DATA_DIR` with real ccusage's quirks, so it only passes if the fetcher normalised first
+
 Test 13: Migration
 - Creates old-schema DB (no provider column, old watermark key)
 - Runs collect, verifies provider column added, old data migrated as `provider='claude'`, watermark key renamed
@@ -171,6 +174,19 @@ A single long-running Codex session can cross this easily; one six-day session r
 `warn_oversized_rollouts()` in `lib/fetchers/codex.sh` scans `${CODEX_HOME:-$HOME/.codex}/sessions` on every codex fetch and warns about files over `CODEX_ROLLOUT_WARN_BYTES` (default 200MB). It only warns — it never touches the files.
 
 To recover an affected session, split the rollout into chunks small enough to read. Each chunk needs the `session_meta` header line **and** the most recent preceding `turn_context` event prepended; `turn_context` carries the model name, and chunks missing it get their tokens misattributed to a default model (`gpt-5`) while daily totals still look correct. Verify a re-chunk per model, not just per day.
+
+### Gemini sessions are normalised first
+
+`ccusage gemini` cannot be used directly. Verified on 20.1.4 against an independent per-day, per-model recount of real sessions:
+
+- **It does not deduplicate across files.** Gemini CLI has renamed its project dirs from a hash to a readable name, and a session file can exist under both. Every such session is counted twice; on the data checked this read $107.14 instead of $55.41.
+- **`outputTokens` leaves out thinking tokens**, although `cost` includes them and `totalTokens` counts them. There is no per-model total, so on a day with several models they cannot be recovered from the output.
+
+So the fetcher keeps one record per message id, folds `thoughts` into `output` and `tool` (tool-use prompt tokens) into `input`, and lets ccusage only price the result. That keeps the price table upstream. Messages are kept individually rather than summed, because some models are priced by prompt size per request.
+
+Session formats: older CLI versions write one JSON document (`chats/session-*.json`), current ones JSONL, where a message is appended again under the same id each time it changes; subagent sessions sit in `chats/<parent-session>/`. In both, `cached` ⊆ `input`, and `total == input + output + thoughts + tool`.
+
+Gemini CLI deletes old sessions (`general.sessionRetention`), so days not collected before that are lost. ccusage 20 sends usage pings by default; the fetcher sets `CCUSAGE_TELEMETRY_DISABLED=1`.
 
 ### Self-hosted inference providers (litellm / openwebui)
 
